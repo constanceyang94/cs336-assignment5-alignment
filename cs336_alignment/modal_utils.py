@@ -27,19 +27,19 @@ import subprocess
 import modal
 
 
-SUNET_ID = "TODO"  # NOTE: modal_utils.py should remain unchanged other than adding your SUNET_ID.
-if SUNET_ID == "TODO":
-    raise ValueError("Please set SUNET_ID in cs336_alignment/modal_utils.py before running Modal jobs.")
+# SUNET_ID = "TODO"  # NOTE: modal_utils.py should remain unchanged other than adding your SUNET_ID.
+# if SUNET_ID == "TODO":
+#     raise ValueError("Please set SUNET_ID in cs336_alignment/modal_utils.py before running Modal jobs.")
 
 
-GPU = "B200:2"
-MAX_CONTAINERS = 4
+GPU = "L4"
+MAX_CONTAINERS = 1
 REMOTE_ROOT = "/root"
 RUN_TIMEOUT_SECONDS = 60 * 60
-WANDB_SECRET_NAME = "wandb"
+# WANDB_SECRET_NAME = "wandb"
 
-app = modal.App(f"cs336-a5-rlvr-{SUNET_ID}")
-wandb_secret = modal.Secret.from_name(WANDB_SECRET_NAME)
+app = modal.App(f"cs336-a5-rlvr")
+# wandb_secret = modal.Secret.from_name(WANDB_SECRET_NAME)
 
 image = (
     modal.Image.from_registry(
@@ -50,13 +50,14 @@ image = (
     .workdir(REMOTE_ROOT)
     .add_local_dir("cs336_alignment", f"{REMOTE_ROOT}/cs336_alignment")
     .add_local_dir("data", f"{REMOTE_ROOT}/data")
-    .add_local_dir("experiments", f"{REMOTE_ROOT}/experiments")
+    # .add_local_dir("experiments", f"{REMOTE_ROOT}/experiments")
     .add_local_dir("scripts", f"{REMOTE_ROOT}/scripts")
     .add_local_file("pyproject.toml", f"{REMOTE_ROOT}/pyproject.toml")
     .add_local_file("uv.lock", f"{REMOTE_ROOT}/uv.lock")
 )
 image = image.add_local_file("AGENTS.md", f"{REMOTE_ROOT}/AGENTS.md")
 image = image.add_local_file("CLAUDE.md", f"{REMOTE_ROOT}/CLAUDE.md")
+alignment_vol = modal.Volume.from_name("alignment")
 
 
 def quote_command(command: list[str]) -> str:
@@ -68,12 +69,16 @@ def quote_command(command: list[str]) -> str:
     gpu=GPU,
     timeout=RUN_TIMEOUT_SECONDS,
     max_containers=MAX_CONTAINERS,
-    secrets=[wandb_secret],
+    # secrets=[wandb_secret],
+    volumes={
+        "/data": alignment_vol, 
+    },
 )
 def run_command(command: list[str]) -> str:
     command_str = quote_command(command)
     print(command_str, flush=True)
     subprocess.run(command, check=True)
+    alignment_vol.commit()
     return command_str
 
 
@@ -84,17 +89,19 @@ def submit_commands(commands: list[list[str]]) -> None:
         f"timeout={RUN_TIMEOUT_SECONDS}s.",
         flush=True,
     )
-    failures = []
-    for idx, result in enumerate(run_command.map(commands, return_exceptions=True)):
-        command = commands[idx]
-        command_str = quote_command(command)
-        if isinstance(result, BaseException):
-            print(f"Failed: {command_str}", flush=True)
-            print(f"Error: {result!r}", flush=True)
-            failures.append(command_str)
-        else:
-            print(f"Completed: {result}", flush=True)
+    # failures = []
+    print("Running commands " + str(commands))
+    run_command.spawn_map(commands)
+    # for idx, result in enumerate(run_command.spawn_map(commands, return_exceptions=True)):
+    #     command = commands[idx]
+    #     command_str = quote_command(command)
+    #     if isinstance(result, BaseException):
+    #         print(f"Failed: {command_str}", flush=True)
+    #         print(f"Error: {result!r}", flush=True)
+    #         failures.append(command_str)
+    #     else:
+    #         print(f"Completed: {result}", flush=True)
 
-    if failures:
-        print(f"{len(failures)} of {len(commands)} Modal jobs failed.", flush=True)
-        raise SystemExit(1)
+    # if failures:
+    #     print(f"{len(failures)} of {len(commands)} Modal jobs failed.", flush=True)
+    #     raise SystemExit(1)
