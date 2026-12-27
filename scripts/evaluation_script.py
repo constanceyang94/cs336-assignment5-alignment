@@ -1,14 +1,15 @@
 from cs336_alignment.vllm_utils import VLLMServer
-from cs336_alignment.drgrpo_grader import question_only_reward_fn
+from cs336_alignment.drgrpo_grader import question_only_reward_fn, r1_zero_reward_fn
 from pathlib import Path
 
 import json
 
 REMOTE_ROOT = "/root"
-PROMPT_PATH = f"{REMOTE_ROOT}/cs336_alignment/prompts/question_only.prompt"
+PROMPT_PATH = f"{REMOTE_ROOT}/cs336_alignment/prompts/r1_zero.prompt"
 EVALUATION_DATA_PATH = f"{REMOTE_ROOT}/data/gsm8k/test.jsonl"
-OUTPUT_RESULTS_PATH = "/data/output/results.jsonl"
+OUTPUT_RESULTS_PATH = "/data/output/results_r1_zero_three_shots.jsonl"
 ANSWER_SYMBOL = "####"
+PROMPT_TYPE = "r1"
 
 
 def main():
@@ -27,6 +28,10 @@ def main():
         "n": 1,
         "seed": 0,
     }
+    if PROMPT_TYPE == "r1":
+        sampling_params["stop"] = ["</answer>"]
+        sampling_params["include_stop_str_in_output"] = True
+    print("Sampleing params is " + str(sampling_params))
 
     try:
         server.start()
@@ -38,7 +43,10 @@ def main():
         for i in range(len(results)):
             response = results[i].text
             ground_truth = evaluation_data[i]["answer"].split(ANSWER_SYMBOL)[-1].strip()
-            grade = question_only_reward_fn(response, ground_truth)
+            if PROMPT_TYPE == "r1":
+                grade = r1_zero_reward_fn(response, ground_truth)
+            else: 
+                grade = question_only_reward_fn(response, ground_truth)
             final_grades.append(grade)
             evaluation_data[i]["response"] = response
             evaluation_data[i]["grade"] = grade
