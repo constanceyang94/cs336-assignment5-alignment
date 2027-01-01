@@ -105,3 +105,104 @@ def compute_group_normalized_rewards_grpo(
     stats_dict["max"] = raw_rewards.max().item()
     stats_dict["min"] = raw_rewards.min().item()
     return (raw_rewards, stats_dict)
+
+
+def compute_policy_gradient_loss(
+    raw_rewards_or_advantages: torch.Tensor,
+    policy_log_probs: torch.Tensor,
+    importance_reweighting_method: Literal["none", "noclip", "grpo", "gspo"] = "none",
+    old_log_probs: torch.Tensor | None = None,
+    cliprange: float | None = None,
+    response_mask: torch.Tensor | None = None,
+) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
+    if importance_reweighting_method != "none":
+        raise NotImplementedError
+    stats_dict = {}
+    raw_rewards_or_advantages = raw_rewards_or_advantages.reshape(-1, 1)
+    per_token_loss = -raw_rewards_or_advantages * policy_log_probs
+    return (per_token_loss, stats_dict)
+
+
+def aggregate_loss_across_microbatch(
+    per_token_policy_gradient_loss: torch.Tensor,
+    mask: torch.Tensor,
+    loss_normalization: Literal["sequence", "constant"] = "sequence",
+    normalization_constant: int | None = None,
+) -> torch.Tensor:
+    if loss_normalization != "sequence":
+        raise NotImplementedError
+    mask = mask.float()
+    loss_mircrobatch = per_token_policy_gradient_loss * mask
+    loss_mircrobatch = torch.sum(loss_mircrobatch, dim=-1) / torch.sum(mask, dim=-1)
+    loss_mircrobatch = loss_mircrobatch.mean()
+    return loss_mircrobatch
+
+
+def grpo_train_step(
+    model: torch.nn.Module,
+    tokenizer: PreTrainedTokenizerBase,
+    optimizer: torch.optim.Optimizer,
+    gradient_accumulation_steps: int,
+    max_grad_norm: float | None,
+    reward_fn: Callable[[str, str], dict[str, float]],
+    repeated_prompts: list[str],
+    rollout_responses: list[str],
+    repeated_ground_truths: list[str],
+    group_size: int,
+    baseline: Literal["mean", "none"] = "mean",
+    advantage_eps: float = 1e-6,
+    advantage_normalizer: Literal["std", "none", "mean"] = "std",
+    importance_reweighting_method: Literal["none", "noclip", "grpo", "gspo"] = "none",
+    old_log_probs: torch.Tensor | None = None,
+    cliprange: float | None = None,
+    loss_normalization: Literal["sequence", "constant"] = "sequence",
+    normalization_constant: int | None = None,
+) -> tuple[torch.Tensor, dict[str, torch.Tensor | float]]:
+    stats_dict = {}
+    batch_loss = torch.tensor(0.0)
+    train_batch = tokenize_prompt_and_output(
+        repeated_prompts, rollout_responses, tokenizer
+    )
+    input_ids = train_batch["input_ids"]
+    labels = train_batch["labels"]
+    response_mask = train_batch["response_mask"]
+    microbatch_size = len(input_ids) // gradient_accumulation_steps
+    for i in range(0, len(input_ids), microbatch_size):
+        inputs_microbatch = input_ids[i : i + microbatch_size]
+        labels_microbatch = labels[i : i + microbatch_size]
+        response_mask_microbatch = response_mask[i : i + microbatch_size]
+        repeated_ground_truths_microbatch = repeated_ground_truths[
+            i : i + microbatch_size
+        ]
+        response_microbatch = rollout_responses[i : i + microbatch_size]
+        print("inputs_microbatch")
+        print(inputs_microbatch)
+        probs = get_response_log_probs(model, inputs_microbatch, labels_microbatch)
+        rewards, stats_r = compute_rollout_rewards(
+            reward_fn, response_microbatch, repeated_ground_truths_microbatch
+        )
+        normalized_rewards, stats_nr = compute_group_normalized_rewards_grpo(
+            rewards, group_size, baseline, advantage_eps, advantage_normalizer
+        )
+        per_token_loss, stats_ptl = compute_policy_gradient_loss(
+            normalized_rewards,
+            probs["log_probs"],
+            importance_reweighting_method,
+            old_log_probs,
+            cliprange,
+            response_mask_microbatch,
+        )
+        aggregated_loss = aggregate_loss_across_microbatch(
+            per_token_loss,
+            response_mask_microbatch,
+            loss_normalization,
+            normalization_constant,
+        )
+        mean_loss = aggregated_loss / gradient_accumulation_steps
+        batch_loss += mean_loss.detach()
+        mean_loss.backward()
+    if max_grad_norm is not None:
+        torch.nn.utils.clip_grad_norm_(model.parameters(), max_grad_norm)
+    optimizer.step()
+    optimizer.zero_grad()
+    return (batch_loss, stats_dict)

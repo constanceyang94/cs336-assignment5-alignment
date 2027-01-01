@@ -202,7 +202,7 @@ def run_compute_policy_gradient_loss(
                 Statistics from the underlying loss call, such as
                 clip-fraction components.
     """
-    raise NotImplementedError
+    return compute_policy_gradient_loss(raw_rewards_or_advantages, policy_log_probs)
 
 
 def run_aggregate_loss_across_microbatch(
@@ -234,7 +234,7 @@ def run_aggregate_loss_across_microbatch(
             A scalar containing the average loss. Make sure you can later call
             backward on this loss.
     """
-    raise NotImplementedError
+    return aggregate_loss_across_microbatch(per_token_policy_gradient_loss, mask)
 
 
 def run_grpo_train_step(
@@ -323,7 +323,26 @@ def run_grpo_train_step(
                 Dict with metadata from the underlying loss call, gradient norm
                 before clipping, and any other statistics you might want to log.
     """
-    raise NotImplementedError
+    return grpo_train_step(
+        model,
+        tokenizer,
+        optimizer,
+        gradient_accumulation_steps,
+        max_grad_norm,
+        reward_fn,
+        repeated_prompts,
+        rollout_responses,
+        repeated_ground_truths,
+        group_size,
+        baseline,
+        advantage_eps,
+        advantage_normalizer,
+        importance_reweighting_method,
+        old_log_probs,
+        cliprange,
+        loss_normalization,
+        normalization_constant,
+    )
 
 
 """
